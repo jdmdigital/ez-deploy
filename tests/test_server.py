@@ -5,6 +5,7 @@ SERVER = pathlib.Path(__file__).resolve().parents[1] / 'setup/server.py'
 # Stands in for the website. It shows whichever theme is live, and crashes if that theme says so.
 CURL = '''#!/bin/sh
 grep -q CRASH "$LIVE/functions.php" && { printf 'broken\\n500'; exit; }
+case "$*" in */about/*) [ -z "$FAIL_ABOUT" ] || { printf 'broken\\n503'; exit; };; esac
 v=$(sed -n 's/^[ *]*Version: *//p' "$LIVE/style.css")
 printf '<link href="/wp-content/themes/mine/style.css?ver=%s"></html>\\n200' "$v"
 '''
@@ -21,7 +22,7 @@ class Deploy(unittest.TestCase):
         (self.root / 'first/style.css').write_text('Version: 1.0')
         (self.root / 'first/functions.php').write_text('<?php')
         (self.root / 'current').symlink_to(self.root / 'first')
-        for name, text in (('curl', CURL), ('php', '#!/bin/sh\ngrep -q UPDATE "$2" && echo theirs > "$SITE/.maintenance"\n! grep -q TYPO "$2"\n'), ('reload', '#!/bin/sh\n')):
+        for name, text in (('curl', CURL), ('php', '#!/bin/sh\ngrep -q UPDATE "$2" && echo theirs > "$SITE/.maintenance"\n! grep -q TYPO "$2"\n'), ('reload', '#!/bin/sh\nif [ -n "$REPLACE_MARKER" ]; then echo theirs > "$SITE/.maintenance"; fi\n')):
             (tools / name).write_text(text)
             (tools / name).chmod(0o755)
         self.env = {**os.environ, 'PATH': f'{tools}:{os.environ["PATH"]}', 'EZ_ROOT': str(self.top / 'releases'), 'EZ_LOCK': str(self.top / 'lock'), 'LIVE': str(self.root / 'current'), 'SITE': str(self.site)}
@@ -81,6 +82,18 @@ class Deploy(unittest.TestCase):
     def test_leaves_a_wordpress_update_alone(self):
         self.refused('may be updating', {'style.css': 'Version: 1.1', 'functions.php': '<?php UPDATE'}, update=True)  # It starts halfway through ours.
         self.assertEqual((self.site / '.maintenance').read_text(), 'theirs\n')
+
+    def test_refuses_if_any_configured_page_is_unhealthy_before_deployment(self):
+        self.env['FAIL_ABOUT'] = '1'
+        self.refused('Before this deploy: /about/ answered 503', {'style.css': 'Version: 1.1', 'functions.php': '<?php'})
+
+    def test_does_not_remove_rewritten_marker_or_claim_success(self):
+        self.env['REPLACE_MARKER'] = '1'
+        code, said = self.deploy({'style.css': 'Version: 1.1', 'functions.php': '<?php // new'}, update=True)
+        self.assertEqual(code, 1, said)
+        self.assertIn('OUTCOME UNKNOWN', said)
+        self.assertEqual((self.site / '.maintenance').read_text(), 'theirs\n')
+        self.assertNotIn('LIVE:', said)
 
     def test_ignores_an_old_maintenance_page(self):
         (self.site / '.maintenance').write_text('old')

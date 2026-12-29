@@ -23,6 +23,10 @@ class Stop(Exception):
     pass
 
 
+class Uncertain(Exception):
+    pass
+
+
 def say(text):
     print(text, flush=True)
 
@@ -80,6 +84,16 @@ def switch(release):
     subprocess.run(RELOAD, check=True, capture_output=True)  # Otherwise PHP can keep running the old theme from memory.
 
 
+def page_problem(path, status, body):
+    if status != '200':
+        return path + ' answered ' + status + ' instead of 200.'
+    if b'There has been a critical error' in body or b'Fatal error</b>' in body:
+        return path + ' shows a PHP error.'
+    if b'</html>' not in body:
+        return path + ' stops partway.'
+    return None
+
+
 def test(pages, versions=None):
     """The reason it failed, or None. The web server needs a moment after a reload, so ask for up to 8 seconds."""
     until = time.time() + 8
@@ -88,13 +102,10 @@ def test(pages, versions=None):
         for path in pages:
             status, body = fetch(path)
             found = LOADED.findall(body)
-            if status != '200':
-                problem = path + ' answered ' + status + ' instead of 200.'
-            elif b'There has been a critical error' in body or b'Fatal error</b>' in body:
-                problem = path + ' shows a PHP error.'
-            elif b'</html>' not in body:
-                problem = path + ' stops partway.'
-            elif versions and versions[0] != versions[1] and versions[0] in found:
+            problem = page_problem(path, status, body)
+            if problem:
+                break
+            if versions and versions[0] != versions[1] and versions[0] in found:
                 problem = path + ' still loads the old styles or scripts.'
             elif versions and path == '/' and versions[1] not in found:
                 problem = 'The homepage does not load the new styles or scripts.'
@@ -106,7 +117,10 @@ def test(pages, versions=None):
 
 
 def updating():
-    return MAINTENANCE.exists() and time.time() - MAINTENANCE.stat().st_mtime < 600
+    try:
+        return time.time() - MAINTENANCE.stat().st_mtime < 600
+    except FileNotFoundError:
+        return False
 
 
 def close(start):
@@ -118,12 +132,27 @@ def close(start):
     note.write_text(f"<?php $upgrading = ( $_SERVER['HTTP_X_EZ_DEPLOY'] ?? '' ) === '{key}' ? 0 : {int(start)};")
     note.chmod(0o644)
     try:
+        receipt = note.stat()
         os.link(note, MAINTENANCE)  # Unlike a rename, this can't replace a file that's already there.
-        return True
+        return receipt.st_dev, receipt.st_ino
     except FileExistsError:
-        return False
+        return None
     finally:
         note.unlink()
+
+
+def reopen(receipt):
+    # WordPress may have replaced or rewritten the marker during deployment.
+    # Check the original inode and our unique marker before removing anything.
+    # WordPress does not share our lock, so this is best effort, not a transaction.
+    try:
+        current = MAINTENANCE.stat()
+        if (current.st_dev, current.st_ino) == receipt and key.encode() in MAINTENANCE.read_bytes():
+            MAINTENANCE.unlink()
+            return True
+    except FileNotFoundError:
+        return True
+    return False
 
 
 def main():
@@ -147,12 +176,14 @@ def main():
         stage.rename(release)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
-    # Pages that already fail can't tell us anything about this release.
+    # Every configured page is an acceptance test. Do not silently omit a failed one.
     first = {path: fetch(path) for path in PAGES}
-    pages = [path for path in PAGES if first[path][0] == '200']
-    if '/' not in pages:
-        shutil.rmtree(release)
-        raise Stop(f'The homepage answered {first["/"][0]} before this deploy, instead of 200. Fix that first.')
+    pages = PAGES
+    for path, (status, body) in first.items():
+        problem = page_problem(path, status, body)
+        if problem:
+            shutil.rmtree(release)
+            raise Stop('Before this deploy: ' + problem + ' Fix that first.')
     # If the live theme puts its version on its styles, the new one has to as well.
     versions = (version(old).encode(), version(release).encode())
     if versions[0] not in LOADED.findall(first['/'][1]):
@@ -161,7 +192,8 @@ def main():
     # New styles, scripts and pictures can't break a page halfway, so only code needs the maintenance page.
     closed = any(f.endswith(('.php', '.html', '.json')) for f in changed)
     start = time.time()
-    if closed and not close(start):
+    receipt = close(start) if closed else None
+    if (closed and receipt is None) or (not closed and updating()):
         shutil.rmtree(release)
         raise Stop(UPDATING)
     try:
@@ -182,10 +214,15 @@ def main():
         say('Tested ' + ', '.join(pages) + '.')
     finally:
         if closed:
-            MAINTENANCE.unlink(missing_ok=True)
-            say(f'Maintenance mode is off. It was on for {time.time() - start:.1f} seconds.')
+            if reopen(receipt):
+                say(f'Maintenance mode is off. It was on for {time.time() - start:.1f} seconds.')
+            else:
+                say('WARNING: the maintenance marker changed. Left it alone; check the site.')
         else:
             say('Maintenance mode was not needed.')
+    if closed and updating():
+        # Do not report success while another process has put the site in maintenance.
+        raise Uncertain('Maintenance is still active; inspect the site before retrying.')
     # Failed releases are already gone, so these are ten that worked.
     mine = sorted((f for f in ROOT.iterdir() if re.fullmatch(r'[0-9a-f]{40}-\d{14}', f.name)), key=lambda f: f.name[-14:])
     for extra in mine[:-KEEP]:
@@ -199,6 +236,9 @@ with open(os.environ.get('EZ_LOCK', '/run/lock/ez-deploy.lock'), 'a') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)  # One deploy at a time.
     try:
         main()
+    except Uncertain as reason:
+        say('OUTCOME UNKNOWN: ' + str(reason))
+        sys.exit(1)
     except Stop as reason:
         say('STOPPED: ' + str(reason))
         sys.exit(1)

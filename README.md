@@ -1,8 +1,8 @@
 # EZ Deploy
 
-Click **Run workflow**, and your WordPress theme is live. If the new version breaks the site, the old one comes back by itself.
+Click **Run workflow** to deploy your WordPress theme. If the new version fails its checks, the server attempts to restore and verify the old one.
 
-For one custom theme, in one GitHub repo, on one Amazon Lightsail server. It keeps no passwords or keys in GitHub, and GitHub never connects to your server.
+For one custom theme, in one GitHub repo, on one Amazon Lightsail server. This starter uses one installation per AWS account. It keeps no passwords or keys in GitHub, and GitHub never connects to your server.
 
 > **Not ready for production.** This is a cleaned-up copy of what runs term13.com. The original has been through real deploys and real rollbacks. This copy has only been tested on a practice WordPress site with a pretend AWS. Try it on a server you can throw away.
 
@@ -18,12 +18,12 @@ flowchart LR
 ```
 
 1. **Permission.** AWS gives GitHub a pass that expires within the hour, and only for your account, your repo, `main`, and this workflow file.
-2. **Checks.** PHP can read every file, and there are no passwords or databases in the theme.
+2. **Checks.** PHP can read the files, and common secret and backup file types are rejected. Review your theme for credentials separately; this is not a secret scanner.
 3. **Package.** The commit is added to the version, so `1.0.1` goes live as `1.0.1-1a2b3c4`.
 4. **Deploy.** The server installs the new theme next to the old one, switches, and tests your pages. If one fails, it switches back. Visitors see WordPress's maintenance page only when code changed, usually for a second or two.
 5. **Report.** What happened, in English.
 
-The server does step 4 alone, so it finishes even if GitHub drops out.
+The server does step 4 independently of GitHub polling. If GitHub loses contact, inspect the site and the command result before retrying.
 
 ## What it doesn't do
 
@@ -39,13 +39,21 @@ Allow an hour. You need a Lightsail server running Debian or Ubuntu with your si
 
 **2. Get your numbers.** Run **Actions > EZ Deploy > Run workflow**. It stops on purpose and shows four lines. Copy `setup/settings.example.env` to `setup/settings.env`, and put them in, along with your region and site address.
 
-**3. Connect the server.** Sign in to AWS, open CloudShell in your server's region, upload the files in `setup/`, and run:
+**3. Plan, then connect the server.** Sign in to AWS, open CloudShell in your server's region, and upload the files in `setup/` (including your private `settings.env`). First run:
+
+```sh
+bash setup.sh plan
+```
+
+It only reads AWS inventory, identifies the account, region, repository and managed node, lists existing resources, and explains what setup would do and which costs are variable. It doesn't register a server, send a command, change a resource or promise a live cost quote. If the plan reports an unknown resource, resolve the read failure first. Verify the intended account and set `AWS_ACCOUNT` in `settings.env`.
+
+Then run:
 
 ```sh
 bash setup.sh
 ```
 
-It creates what's missing and tells you what's next. You'll paste one line into your server, run it again, fill in three more settings it finds for you, and run it once more.
+It asks you to confirm the account and region before it creates or updates anything. If you already have resources with these fixed names, confirm they belong to this installation; the script refuses to take over a GitHub role for another repository. You'll paste a registration line **only** into your intended Lightsail server in the confirmed account and region (never into an AI chat), then run `bash setup.sh plan` again. Verify the managed node's ID, name and online status, set `MANAGED_NODE`, and run setup again. Fill in the three additional settings it discovers for you, and run setup once more.
 
 **4. Add three secrets to GitHub.** `setup.sh` prints them and says where they go.
 
@@ -75,11 +83,11 @@ Otherwise browsers keep showing visitors the old ones.
 
 - **Go back to an older version:** open its run in Actions and choose **Re-run all jobs**. The server keeps the last 10.
 - **Change a setting, or `server.py`:** run `bash setup.sh` again. AWS keeps its own copy, so changing it in GitHub does nothing.
-- **Page caches and CDNs:** the test goes around them. Visitors may see an old page until you clear yours.
+- **Page caches and CDNs:** the origin test checks all configured pages and expected theme asset versions in the HTML. It does not prove every linked file loads, or that visitors see the same page. Check from outside the server and clear caches as needed.
 - **The theme becomes read-only.** The editor in WordPress can't change it, and neither can a hacked plugin. A theme that saves files in its own folder won't work.
 - **If the server dies mid-deploy,** the maintenance page expires after 10 minutes, but the new theme may be live without a test. Look at the site, then deploy again.
 - **A server restored from a snapshot** has to be connected again, or two servers share one identity.
-- **Whoever controls your GitHub account can change your site.** Turn on two-factor authentication, and protect `main`.
+- **Whoever controls your GitHub account can change your site.** Turn on two-factor authentication, protect `main` and review workflow changes. Partial reruns also check who requested the run; don't let an AI deploy without your approval.
 - **Cost:** about $0.002 per deploy, plus pennies for the bucket. GitHub Actions has a free allowance. Prices are from December 2026.
 
 ## What's here

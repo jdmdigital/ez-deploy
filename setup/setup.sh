@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Sets up EZ Deploy in AWS. Run it in AWS CloudShell, in this folder, with settings.env filled in.
+#   bash setup.sh plan      Read-only inventory, target and cost outline; nothing changes.
 #   bash setup.sh           Creates what's missing and tells you the next step. Safe to run again, and the way to apply a change.
 #   bash setup.sh convert   Moves your live theme into a release folder. Once, after a snapshot.
 #   bash setup.sh check     Shows that GitHub's role can do its one job and nothing else.
@@ -15,10 +16,82 @@ export AWS_REGION AWS_DEFAULT_REGION=$AWS_REGION AWS_PAGER=
 [[ $SITE_HOST =~ ^[A-Za-z0-9.-]+$ ]] || stop "SITE_HOST should look like www.example.com."
 [[ " $PAGES " == *" / "* ]] || stop "PAGES has to include the homepage, which is /."
 account=$(aws sts get-caller-identity --query Account --output text)
+[[ $account =~ ^[0-9]{12}$ ]] || stop "Couldn't identify the active AWS account."
 bucket=ez-deploy-$account-$AWS_REGION document=EZDeploy github=EZDeploy-github server=EZDeploy-server
 github_arn=arn:aws:iam::$account:role/$github
 
-find_node() { aws ssm describe-instance-information --filters "Key=IamRole,Values=$server" --query 'InstanceInformationList[?PingStatus==`Online`].InstanceId' --output text; }
+# A role name is not proof of a server's identity. Include offline nodes, too.
+find_nodes() { aws ssm describe-instance-information --filters "Key=IamRole,Values=$server" --query 'InstanceInformationList[].[InstanceId,Name,PingStatus]' --output text; }
+
+# Plan uses only read operations. Access denied is not the same as "missing".
+plan() {
+  local errors=0 value
+  probe() {
+    local label=$1 missing=$2 result
+    shift 2
+    if result=$(aws "$@" 2>&1); then
+      printf '  %s: %s\n' "$label" "${result:-not listed}"
+    elif [[ -n $missing && $result == *"$missing"* ]]; then
+      printf '  %s: not found\n' "$label"
+    else
+      printf '  %s: unknown (read failed; check account, region and permissions)\n' "$label"
+      errors=1
+    fi
+  }
+  echo '## EZ Deploy plan — read-only'
+  printf 'AWS account: %s\nRegion: %s\nGitHub: %s (repo ID %s; deployer ID %s)\nWebsite: %s\nTheme: %s\n' "$account" "$AWS_REGION" "$REPO" "$REPO_ID" "$ACTOR_ID" "$SITE_HOST" "${THEME:-not chosen yet}"
+  printf 'Expected account: %s\nExpected managed node: %s\n' "${AWS_ACCOUNT:-not set}" "${MANAGED_NODE:-not chosen yet}"
+  if [[ -n ${AWS_ACCOUNT:-} && $AWS_ACCOUNT != "$account" ]]; then
+    echo 'STOP: the configured AWS_ACCOUNT is not the active account.'
+    return 1
+  fi
+  echo 'Lightsail instances in this region (name, state):'
+  probe 'Lightsail instances' '' lightsail get-instances --query 'instances[].[name,state.name]' --output text
+  echo 'Existing resources (one EZ Deploy installation per AWS account):'
+  probe "Bucket $bucket in this account" '' s3api list-buckets --query "Buckets[?Name=='$bucket'].Name" --output text
+  probe "GitHub role $github" NoSuchEntity iam get-role --role-name "$github" --query Role.Arn --output text
+  probe "Server role $server" NoSuchEntity iam get-role --role-name "$server" --query Role.Arn --output text
+  probe "SSM document $document" InvalidDocument ssm describe-document --name "$document" --query Document.Name --output text
+  probe 'GitHub OIDC provider' '' iam list-open-id-connect-providers --query "OpenIDConnectProviderList[?contains(Arn, 'token.actions.githubusercontent.com')].Arn" --output text
+  if value=$(find_nodes); then
+    printf '  Managed nodes (ID, name, status): %s\n' "${value:-none registered}"
+  else
+    echo '  Managed nodes: unknown (read failed)'
+    errors=1
+  fi
+  echo
+  echo 'Setup would create or update the private bucket, two roles and fixed SSM document above,'
+  echo 'reuse or create the GitHub OIDC provider, and register one server if needed.'
+  echo 'Conversion is separate: it moves the theme after a snapshot and explicit confirmation.'
+  echo 'No new Lightsail server, database, load balancer, or inbound SSH rule is created.'
+  echo 'Cost outline (illustrative December 2026 prices, not a live estimate):'
+  echo '  Existing Lightsail instance and backups: unchanged by this setup.'
+  echo '  20 deployment commands x $0.002 = $0.04 (where Run Command is billed).'
+  echo '  S3 storage/requests, GitHub Actions and extra AWS usage: variable.'
+  echo '  Verify current region-specific prices and your existing bill before proceeding.'
+  echo 'Nothing was created, changed, registered, or deployed by this plan.'
+  if [[ -z ${AWS_ACCOUNT:-} ]]; then echo "Set AWS_ACCOUNT=$account in settings.env only if that is your intended account."; fi
+  if (( errors )); then stop 'Some inventory reads failed. Resolve them before setup.'; fi
+}
+
+if [[ ${1:-} == plan ]]; then plan; exit; fi
+[[ -z ${1:-} || $1 == convert || $1 == check ]] || stop "I know: bash setup.sh plan, bash setup.sh, bash setup.sh convert, and bash setup.sh check."
+[[ ${AWS_ACCOUNT:-} == "$account" ]] || stop "Run bash setup.sh plan, verify the account, and set AWS_ACCOUNT before proceeding."
+
+# Do not choose a server simply because its role name matches. Explicitly pin the
+# registration ID and the activation name, and reject ambiguity (including offline nodes).
+inventory=$(find_nodes)
+node=
+if [[ -n $inventory ]]; then
+  [[ $inventory != *$'\n'* ]] || stop "More than one server uses this role. Inspect the plan; no changes made."
+  read -r node node_name node_status <<< "$inventory"
+  [[ $node =~ ^mi-[0-9a-f]+$ && $node_name == "$SITE_HOST" ]] || stop "The registered server is not named $SITE_HOST. Inspect the plan; no changes made."
+  [[ $node_status == Online ]] || stop "The registered server is not online; do not register a second copy."
+  [[ ${MANAGED_NODE:-} == "$node" ]] || stop "Verify the managed server in the plan, then set MANAGED_NODE=$node in settings.env."
+elif [[ -n ${MANAGED_NODE:-} ]]; then
+  stop "The configured MANAGED_NODE was not found. Inspect the plan; no changes made."
+fi
+
 
 # Runs a script on the server as an administrator, waits, and shows what it said.
 on_server() {
@@ -41,7 +114,7 @@ put_role() { # name, trust, policy
 }
 
 if [[ ${1:-} == convert ]]; then
-  node=$(find_node); [[ $node == mi-* ]] || stop "The server isn't connected. Run bash setup.sh first."
+  [[ $node == mi-* ]] || stop "The server isn't connected. Run bash setup.sh first."
   [[ -n $WP_FOLDER && -n $THEME && -n $RELOAD ]] || stop "Fill in WP_FOLDER, THEME and RELOAD first."
   echo "This changes your live site: $THEME on $SITE_HOST becomes a link to a release folder. It takes a moment, and goes back by itself if the homepage breaks."
   read -rp "Take a snapshot of the server in Lightsail first. When it's ready, type the theme's name to go ahead: " answer
@@ -51,7 +124,7 @@ if [[ ${1:-} == convert ]]; then
 fi
 
 if [[ ${1:-} == check ]]; then
-  node=$(find_node); [[ $node == mi-* ]] || stop "The server isn't connected. Run bash setup.sh first."
+  [[ $node == mi-* ]] || stop "The server isn't connected. Run bash setup.sh first."
   ssm=arn:aws:ssm:$AWS_REGION failed=
   try() { # what should happen, what it is, action, resource
     local said
@@ -73,7 +146,18 @@ if [[ ${1:-} == check ]]; then
   echo "This is a simulation. A real run from another branch or another person is the final test."
   exit
 fi
-[[ -z ${1:-} ]] || stop "I know: bash setup.sh, bash setup.sh convert, and bash setup.sh check."
+# Before any write, refuse to take over a GitHub role belonging to another repository.
+if existing=$(aws iam get-role --role-name "$github" --query Role.AssumeRolePolicyDocument --output json 2>&1); then
+  jq -e --arg rid "$REPO_ID" 'any(.Statement[]?; .Condition.StringEquals["token.actions.githubusercontent.com:repository_id"] == $rid)' <<< "$existing" >/dev/null \
+    || stop "An existing $github role is not for this repository. No changes made."
+  [[ -n $node ]] || stop "An existing GitHub role has no verified target server. Inspect before making changes."
+elif [[ $existing != *NoSuchEntity* ]]; then
+  stop "Can't verify whether the GitHub role exists. No changes made."
+fi
+plan
+echo 'Existing named EZ Deploy resources may be updated. Confirm they belong to this installation.'
+read -rp "To apply in the account and region above, type $account/$AWS_REGION: " confirm
+[[ $confirm == "$account/$AWS_REGION" ]] || stop "Nothing was changed."
 
 # A private bucket. Packages are only needed for a moment, and leave after 30 days.
 if ! aws s3api head-bucket --bucket "$bucket" &>/dev/null; then
@@ -95,9 +179,7 @@ put_role "$server" "$(jq -n --arg a "$account" --arg r "$AWS_REGION" '{Version:"
     {Effect:"Allow",Action:"s3:GetObject",Resource:"arn:aws:s3:::\($b)/theme/*"}]}')"
 echo "ok  The server's role"
 
-node=$(find_node)
-if [[ $node != mi-* ]]; then
-  [[ -z $node ]] || stop "More than one server uses this role: $node"
+if [[ -z $node ]]; then
   sleep "${EZ_WAIT:-15}" # New roles take a moment to be usable.
   read -r id code < <(aws ssm create-activation --default-instance-name "$SITE_HOST" --iam-role "$server" --registration-limit 1 --query '[ActivationId,ActivationCode]' --output text)
   echo
@@ -106,10 +188,10 @@ if [[ $node != mi-* ]]; then
   # The space in front keeps the line out of the server's command history. The installer checks Amazon's signature itself, and fails if it's renamed.
   echo " d=\$(mktemp -d) && curl -fsS https://amazon-ssm-$AWS_REGION.s3.$AWS_REGION.amazonaws.com/latest/debian_amd64/ssm-setup-cli -o \$d/ssm-setup-cli && chmod +x \$d/ssm-setup-cli && sudo \$d/ssm-setup-cli -register -activation-id $id -activation-code $code -region $AWS_REGION; sudo rm -rf \$d"
   echo
-  echo "That line holds a secret that works once, within 24 hours. Don't share it or paste it into a chat. Then run bash setup.sh again."
+  echo "That line holds a secret that works once, within 24 hours. Don't share it or paste it into a chat."
+  echo "After connecting, run bash setup.sh plan, verify the new managed node, and set MANAGED_NODE before continuing."
   exit
 fi
-[[ $node != *[[:space:]]* ]] || stop "More than one server uses this role: $node"
 echo "ok  The server is connected: $node"
 
 if [[ -z $WP_FOLDER || -z $THEME || -z $RELOAD ]]; then
