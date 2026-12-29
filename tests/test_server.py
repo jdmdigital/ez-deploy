@@ -21,10 +21,10 @@ class Deploy(unittest.TestCase):
         (self.root / 'first/style.css').write_text('Version: 1.0')
         (self.root / 'first/functions.php').write_text('<?php')
         (self.root / 'current').symlink_to(self.root / 'first')
-        for name, text in (('curl', CURL), ('php', '#!/bin/sh\n! grep -q TYPO "$2"\n'), ('reload', '#!/bin/sh\n')):
+        for name, text in (('curl', CURL), ('php', '#!/bin/sh\ngrep -q UPDATE "$2" && echo theirs > "$SITE/.maintenance"\n! grep -q TYPO "$2"\n'), ('reload', '#!/bin/sh\n')):
             (tools / name).write_text(text)
             (tools / name).chmod(0o755)
-        self.env = {**os.environ, 'PATH': f'{tools}:{os.environ["PATH"]}', 'EZ_ROOT': str(self.top / 'releases'), 'EZ_LOCK': str(self.top / 'lock'), 'LIVE': str(self.root / 'current')}
+        self.env = {**os.environ, 'PATH': f'{tools}:{os.environ["PATH"]}', 'EZ_ROOT': str(self.top / 'releases'), 'EZ_LOCK': str(self.top / 'lock'), 'LIVE': str(self.root / 'current'), 'SITE': str(self.site)}
 
     def package(self, files):
         path = self.top / 'package.tgz'
@@ -35,13 +35,13 @@ class Deploy(unittest.TestCase):
                 archive.addfile(item, io.BytesIO(text.encode()))
         return path
 
-    def deploy(self, files, commit='a' * 40, checksum=None):
+    def deploy(self, files, commit='a' * 40, checksum=None, update=False):
         path = self.package(files)
         settings = json.dumps({'wp_folder': str(self.site), 'site_host': 'example.com', 'theme': 'mine', 'pages': '/ /about/', 'reload': 'reload'})
         done = subprocess.run([sys.executable, SERVER, settings, commit, checksum or hashlib.sha256(path.read_bytes()).hexdigest(), path], env=self.env, capture_output=True, text=True)
         self.assertEqual(done.stderr, '')
         # Whatever happened: no maintenance page, no package, and nothing half-finished.
-        self.assertEqual(list(self.site.iterdir()), [])
+        self.assertEqual([f.name for f in self.site.iterdir()], ['.maintenance'] if update else [])
         self.assertFalse(path.exists())
         self.assertEqual([f for f in self.root.iterdir() if f.name.startswith('.')], [])
         return done.returncode, done.stdout
@@ -77,6 +77,15 @@ class Deploy(unittest.TestCase):
         self.refused('cannot read functions.php', {**good, 'functions.php': '<?php TYPO'})
         self.refused('no style.css', {'functions.php': '<?php'})
         self.refused('Expected a commit', good, commit='main; reboot')
+
+    def test_leaves_a_wordpress_update_alone(self):
+        self.refused('may be updating', {'style.css': 'Version: 1.1', 'functions.php': '<?php UPDATE'}, update=True)  # It starts halfway through ours.
+        self.assertEqual((self.site / '.maintenance').read_text(), 'theirs\n')
+
+    def test_ignores_an_old_maintenance_page(self):
+        (self.site / '.maintenance').write_text('old')
+        os.utime(self.site / '.maintenance', (1, 1))
+        self.assertEqual(self.deploy({'style.css': 'Version: 1.1', 'functions.php': '<?php // new'})[0], 0)
 
     def test_keeps_ten(self):
         for n in range(12):

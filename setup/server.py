@@ -12,6 +12,7 @@ PAGES = settings['pages'].split()
 RELOAD = shlex.split(settings['reload'])
 ROOT = pathlib.Path(os.environ.get('EZ_ROOT', '/srv/ez-deploy')) / THEME
 KEEP = 10
+UPDATING = 'WordPress is in maintenance mode, so it may be updating. Try again in a few minutes.'
 MAINTENANCE = SITE / '.maintenance'
 LOADED = re.compile(rb'/themes/' + re.escape(THEME).encode() + rb'/[^"\'?\s]+\?(?:[^"\'\s]*?[&;])?ver=([^"\'&\s]+)')  # The versions of the theme's files on a page.
 key = secrets.token_hex(16)  # Lets our own test past the maintenance page.
@@ -104,14 +105,35 @@ def test(pages, versions=None):
         time.sleep(1)
 
 
+def updating():
+    return MAINTENANCE.exists() and time.time() - MAINTENANCE.stat().st_mtime < 600
+
+
+def close(start):
+    """Puts up the maintenance page, unless WordPress just put up its own."""
+    if MAINTENANCE.exists() and not updating():
+        MAINTENANCE.unlink()  # Left over. WordPress already ignores it.
+    note = MAINTENANCE.with_name('.maintenance-' + key)
+    # WordPress ignores this file once it is 10 minutes old, so even a crash here can't keep the site closed.
+    note.write_text(f"<?php $upgrading = ( $_SERVER['HTTP_X_EZ_DEPLOY'] ?? '' ) === '{key}' ? 0 : {int(start)};")
+    note.chmod(0o644)
+    try:
+        os.link(note, MAINTENANCE)  # Unlike a rename, this can't replace a file that's already there.
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        note.unlink()
+
+
 def main():
     if not re.fullmatch('[0-9a-f]{40}', commit) or not re.fullmatch('[0-9a-f]{64}', checksum):
         raise Stop('Expected a commit and a checksum.')
     if not (ROOT / 'current').is_symlink():
         raise Stop('The theme is not set up for EZ Deploy yet. Run setup.sh convert first.')
     old = (ROOT / 'current').resolve(strict=True)
-    if MAINTENANCE.exists() and time.time() - MAINTENANCE.stat().st_mtime < 600:
-        raise Stop('WordPress is in maintenance mode, so it may be updating. Try again in a few minutes.')
+    if updating():
+        raise Stop(UPDATING)
     if not package.is_file():
         raise Stop('The package did not arrive from AWS.')
     release = None
@@ -139,13 +161,11 @@ def main():
     # New styles, scripts and pictures can't break a page halfway, so only code needs the maintenance page.
     closed = any(f.endswith(('.php', '.html', '.json')) for f in changed)
     start = time.time()
+    if closed and not close(start):
+        shutil.rmtree(release)
+        raise Stop(UPDATING)
     try:
         if closed:
-            note = MAINTENANCE.with_name('.maintenance-' + key)
-            # WordPress ignores this file once it is 10 minutes old, so even a crash here can't keep the site closed.
-            note.write_text(f"<?php $upgrading = ( $_SERVER['HTTP_X_EZ_DEPLOY'] ?? '' ) === '{key}' ? 0 : {int(start)};")
-            note.chmod(0o644)
-            os.replace(note, MAINTENANCE)
             say('Maintenance mode is on.')
         try:
             switch(release)
