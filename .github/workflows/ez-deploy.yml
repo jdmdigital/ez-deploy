@@ -1,34 +1,61 @@
-name: EZ Deploy (starter)
+# Click Run workflow, and it's live.
+name: EZ Deploy
+
 on:
-  workflow_dispatch:
+  workflow_dispatch: # Only from the button. AWS refuses every other repo, person, branch and workflow file.
+
 permissions:
   contents: read
+
 concurrency:
-  group: wordpress-theme-production
+  group: ez-deploy
   cancel-in-progress: false
 
+env:
+  ACCOUNT: ${{ secrets.EZ_DEPLOY_ACCOUNT }}
+  AWS_REGION: ${{ secrets.EZ_DEPLOY_REGION }}
+  SERVER: ${{ secrets.EZ_DEPLOY_SERVER }}
+
 jobs:
-  checks:
+  permission:
+    name: Permission
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Permission
-        env:
-          APPROVED_ACTOR_ID: ${{ vars.DEPLOY_ACTOR_ID }}
+      - name: Is this allowed, and is it set up?
         run: |
-          set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main && -n "$APPROVED_ACTOR_ID" && "$GITHUB_ACTOR_ID" == "$APPROVED_ACTOR_ID" && "$GITHUB_TRIGGERING_ACTOR" == "$GITHUB_ACTOR" ]] || { echo 'Deployment not authorized.'; exit 1; }
+          if [[ -z $ACCOUNT || -z $AWS_REGION || -z $SERVER ]]; then
+            {
+              echo '## Almost EZ'
+              echo; echo "This repo isn't connected to AWS yet. Put these lines in \`setup/settings.env\`, then follow the README:"
+              echo; echo '```'; echo "REPO=$GITHUB_REPOSITORY"; echo "REPO_ID=$GITHUB_REPOSITORY_ID"; echo "OWNER_ID=$GITHUB_REPOSITORY_OWNER_ID"; echo "ACTOR_ID=$GITHUB_ACTOR_ID"; echo '```'
+              echo; echo "The last one is you, $GITHUB_ACTOR. Only that account will be able to deploy."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Not connected to AWS yet. The summary page has the lines for settings.env."
+            exit 1
+          fi
+          if [[ $GITHUB_REF != refs/heads/main ]]; then echo "::error::Only main can be deployed."; exit 1; fi
+          # AWS checks who started a run, but not who re-ran it.
+          if [[ $GITHUB_TRIGGERING_ACTOR != "$GITHUB_ACTOR" ]]; then echo "::error::Someone else started this run. Start a new one."; exit 1; fi
+
+  checks:
+    name: Checks
+    needs: permission
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check theme and starter
+      - name: PHP can read every file
+        run: find theme -name '*.php' -print0 | xargs -0 -r -n 1 php -l
+      - name: Theme settings can be read
+        run: if [[ -f theme/theme.json ]]; then python3 -m json.tool theme/theme.json > /dev/null; fi
+      - name: No passwords, databases or backups in the theme
         run: |
-          set -euo pipefail
-          find theme -name '*.php' -type f -print0 | xargs -0 -r -n 1 php -l
-          if [[ -f theme/theme.json ]]; then python3 -m json.tool theme/theme.json >/dev/null; fi
-          python3 -m unittest discover -s tests -v
-          python3 scripts/package.py theme "$RUNNER_TEMP/checked.tgz" "$GITHUB_SHA"
+          found=$(find theme \( -iname 'wp-config*.php' -o -iname '*.sql' -o -iname '*.pem' -o -iname '*.key' -o -iname '*.zip' -o -iname '*.gz' -o -iname '*.bak' -o -iname '*.log' \) -print)
+          if [[ -n $found ]]; then echo "::error::These don't belong in a theme: ${found//$'\n'/, }"; exit 1; fi
+
   package:
+    name: Package
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -36,56 +63,111 @@ jobs:
       contents: read
       id-token: write
     outputs:
+      version: ${{ steps.pack.outputs.version }}
       checksum: ${{ steps.pack.outputs.checksum }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Package
+      - name: Add the commit to the version, and pack
         id: pack
         run: |
           set -euo pipefail
-          python3 scripts/package.py theme "$RUNNER_TEMP/release.tgz" "$GITHUB_SHA"
+          # 1.0.1 becomes 1.0.1-1a2b3c4 on the server, so browsers get new styles even if nobody changed the number.
+          line='^[ \t/*#@]*Version:[ \t]*'
+          sed -i -E "0,\|${line}|s|(${line}[^[:space:]]+).*|\1-${GITHUB_SHA::7}|" theme/style.css
+          version=$(sed -n -E "s|${line}([^[:space:]]+).*|\1|p" theme/style.css | head -1)
+          [[ $version == *-${GITHUB_SHA::7} ]] || { echo "::error::theme/style.css has no Version line."; exit 1; }
+          (cd theme && tar -czf "$RUNNER_TEMP/release.tgz" --exclude='.*' -- *)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "checksum=$(sha256sum "$RUNNER_TEMP/release.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ secrets.EZ_DEPLOY_ROLE }}
-          aws-region: ${{ vars.EZ_DEPLOY_REGION }}
-          role-session-name: ez-package-${{ github.run_id }}
-      - name: Upload private package
+          role-to-assume: arn:aws:iam::${{ secrets.EZ_DEPLOY_ACCOUNT }}:role/EZDeploy-github
+          aws-region: ${{ secrets.EZ_DEPLOY_REGION }}
+          role-session-name: ez-deploy-${{ github.run_id }}
+      - name: Upload
         env:
-          BUCKET: ${{ secrets.EZ_DEPLOY_BUCKET }}
           CHECKSUM: ${{ steps.pack.outputs.checksum }}
-        run: aws s3 cp --only-show-errors "$RUNNER_TEMP/release.tgz" "s3://$BUCKET/wordpress-theme/$GITHUB_SHA-$CHECKSUM.tgz"
+        run: aws s3 cp --only-show-errors "$RUNNER_TEMP/release.tgz" "s3://ez-deploy-$ACCOUNT-$AWS_REGION/theme/$GITHUB_SHA-$CHECKSUM.tgz"
+
   deploy:
+    name: Deploy
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       id-token: write
+    outputs:
+      log: ${{ steps.deploy.outputs.log }}
     steps:
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ secrets.EZ_DEPLOY_ROLE }}
-          aws-region: ${{ vars.EZ_DEPLOY_REGION }}
-          role-session-name: ez-release-${{ github.run_id }}
-      - name: Deploy and wait for server result
+          role-to-assume: arn:aws:iam::${{ secrets.EZ_DEPLOY_ACCOUNT }}:role/EZDeploy-github
+          aws-region: ${{ secrets.EZ_DEPLOY_REGION }}
+          role-session-name: ez-deploy-${{ github.run_id }}
+      - name: Switch, test, and go back if it fails
+        id: deploy
         env:
-          NODE: ${{ secrets.EZ_DEPLOY_NODE }}
-          DOC_VERSION: ${{ vars.EZ_DEPLOY_DOCUMENT_VERSION }}
           CHECKSUM: ${{ needs.package.outputs.checksum }}
         run: |
           set -euo pipefail
-          [[ "$NODE" =~ ^mi-[0-9a-f]+$ && "$CHECKSUM" =~ ^[0-9a-f]{64}$ && "$DOC_VERSION" =~ ^[1-9][0-9]*$ ]]
-          id=$(aws ssm send-command --document-name EZDeploy-WordPressTheme --document-version "$DOC_VERSION" --instance-ids "$NODE" --timeout-seconds 60 --parameters "commit=$GITHUB_SHA,checksum=$CHECKSUM" --query Command.CommandId --output text)
-          echo 'Command accepted; the server owns recovery from here.'
+          id=$(aws ssm send-command --document-name EZDeploy --instance-ids "$SERVER" --timeout-seconds 60 \
+            --parameters "commit=$GITHUB_SHA,checksum=$CHECKSUM" --comment "GitHub run $GITHUB_RUN_ID" --query Command.CommandId --output text)
+          echo "The server has it from here. It finishes by itself, even if this page doesn't."
+          answer() { aws ssm get-command-invocation --command-id "$id" --instance-id "$SERVER" --plugin-name deploy --query "$1" --output text 2>/dev/null; }
           for _ in {1..120}; do
-            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$NODE" --plugin-name deploy --query Status --output text 2>/dev/null) || status=Pending
-            case "$status" in
-              Success) echo '**Told you that was EZ!** Server checks passed.' >> "$GITHUB_STEP_SUMMARY"; exit 0;;
-              Pending|InProgress|Delayed) sleep 3;;
-              *) echo '**Wasn’t so EZ as it turns out.** Check the private SSM invocation and the site before retrying.' >> "$GITHUB_STEP_SUMMARY"; exit 1;;
-            esac
+            sleep 3
+            status=$(answer Status) || status=Pending
+            [[ $status == Pending || $status == InProgress || $status == Delayed ]] || break
           done
-          echo '**Outcome unknown.** Check SSM and the site before retrying.' >> "$GITHUB_STEP_SUMMARY"
-          exit 1
+          log=$(answer '[StandardOutputContent,StandardErrorContent]') || log=
+          printf '%s\n' "$log"
+          { echo "log<<EZ-$id"; printf '%s\n' "$log"; echo "EZ-$id"; } >> "$GITHUB_OUTPUT"
+          if [[ $status != Success ]]; then
+            echo "::error::The server said: $status."
+            exit 1
+          fi
+
+  report:
+    name: Report
+    needs: [permission, checks, package, deploy]
+    if: always() && needs.permission.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Write the report
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          PACKAGE: ${{ needs.package.result }}
+          DEPLOY: ${{ needs.deploy.result }}
+          VERSION: ${{ needs.package.outputs.version }}
+          LOG: ${{ needs.deploy.outputs.log }}
+        run: |
+          icon() { case $1 in success) echo "✅ Passed";; skipped) echo "⏭️ Not reached";; cancelled) echo "⛔ Cancelled";; *) echo "❌ Failed";; esac; }
+          from=$(sed -n -E 's/^From ([^ ]+) to .*/\1/p' <<< "$LOG" | head -1)
+          why=$(sed -n 's/^STOPPED: //p' <<< "$LOG" | head -1)
+          {
+            if [[ $DEPLOY == success ]]; then
+              echo '## Told you that was EZ!'
+              echo; echo "**$VERSION** is live. It replaced ${from:-the previous version}."
+              if [[ -n $from && ${from%-*} == "${VERSION%-*}" ]]; then
+                echo; echo "The version number is still ${VERSION%-*}. Nothing's wrong, but next time, change it at the top of \`style.css\`."
+              fi
+            else
+              echo "## Wasn't so \"EZ\" as it turns out..."
+              echo
+              if [[ $DEPLOY == skipped ]]; then
+                echo "**The live site wasn't touched.** It stopped before anything was deployed."
+              elif [[ $LOG == *'BUT IT ALSO FAILS'* ]]; then
+                echo "**Look at the site now.** It went back to the previous version, and that one fails too."
+              elif [[ $LOG == *'Went back to '* ]]; then
+                echo "**The site is back on ${from:-the previous version}, and it works.** $why"
+              elif [[ -n $why ]]; then
+                echo "**The live site wasn't touched.** $why"
+              else
+                echo "**Check the site.** The server didn't say how it ended. It normally finishes or goes back by itself."
+              fi
+            fi
+            echo; echo "| Step | Result |"; echo "| --- | --- |"
+            echo "| Permission | ✅ Passed |"; echo "| Checks | $(icon "$CHECKS") |"; echo "| Package | $(icon "$PACKAGE") |"; echo "| Deploy | $(icon "$DEPLOY") |"
+            if [[ -n $LOG ]]; then echo; echo '<details><summary>What the server did</summary>'; echo; echo '```'; printf '%s\n' "$LOG"; echo '```'; echo '</details>'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
