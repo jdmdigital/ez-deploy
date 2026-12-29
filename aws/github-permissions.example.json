@@ -1,8 +1,0 @@
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::REPLACE_BUCKET/wordpress-theme/*"},
-    {"Effect": "Allow", "Action": "ssm:SendCommand", "Resource": ["arn:aws:ssm:REPLACE_REGION:REPLACE_ACCOUNT:document/EZDeploy-WordPressTheme", "arn:aws:ssm:REPLACE_REGION:REPLACE_ACCOUNT:managed-instance/REPLACE_NODE"]},
-    {"Effect": "Allow", "Action": "ssm:GetCommandInvocation", "Resource": "*"}
-  ]
-}

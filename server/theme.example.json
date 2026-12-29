@@ -1,9 +1,0 @@
-{
-  "wordpress_root": "/REPLACE/WITH/WORDPRESS/ROOT",
-  "theme_path": "/REPLACE/WITH/WORDPRESS/ROOT/wp-content/themes/ez-example",
-  "releases_root": "/srv/ez-deploy/wordpress-theme",
-  "host": "example.com",
-  "pages": ["/", "/wp-login.php"],
-  "asset_path": "/wp-content/themes/ez-example/style.css",
-  "reload_command": ["/usr/bin/systemctl", "reload", "apache2"]
-}
