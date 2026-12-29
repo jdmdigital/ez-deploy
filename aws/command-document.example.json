@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Deploy one approved WordPress theme. No arbitrary command input.",
+  "parameters": {
+    "commit": {"type": "String", "allowedPattern": "^[0-9a-f]{40}$", "interpolationType": "ENV_VAR"},
+    "checksum": {"type": "String", "allowedPattern": "^[0-9a-f]{64}$", "interpolationType": "ENV_VAR"}
+  },
+  "mainSteps": [
+    {
+      "action": "aws:downloadContent", "name": "download",
+      "inputs": {
+        "sourceType": "S3",
+        "sourceInfo": "{\"path\":\"https://s3.REPLACE_REGION.amazonaws.com/REPLACE_BUCKET/wordpress-theme/{{ commit }}-{{ checksum }}.tgz\"}",
+        "destinationPath": "/var/lib/ez-deploy/incoming/{{ commit }}-{{ checksum }}"
+      }
+    },
+    {
+      "action": "aws:runShellScript", "name": "deploy",
+      "precondition": {"StringEquals": ["platformType", "Linux"]},
+      "inputs": {
+        "timeoutSeconds": "300",
+        "runCommand": [
+          "set -eu",
+          "commit=\"${SSM_commit:?Update SSM Agent; secure interpolation required}\"",
+          "checksum=\"${SSM_checksum:?Update SSM Agent; secure interpolation required}\"",
+          "package=/var/lib/ez-deploy/incoming/$commit-$checksum/$commit-$checksum.tgz",
+          "python3 /usr/local/lib/ez-deploy/deploy.py \"$commit\" \"$checksum\" \"$package\""
+        ]
+      }
+    }
+  ]
+}

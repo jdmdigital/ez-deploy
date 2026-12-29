@@ -1,0 +1,91 @@
+name: EZ Deploy (starter)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wordpress-theme-production
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Permission
+        env:
+          APPROVED_ACTOR_ID: ${{ vars.DEPLOY_ACTOR_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && -n "$APPROVED_ACTOR_ID" && "$GITHUB_ACTOR_ID" == "$APPROVED_ACTOR_ID" && "$GITHUB_TRIGGERING_ACTOR" == "$GITHUB_ACTOR" ]] || { echo 'Deployment not authorized.'; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check theme and starter
+        run: |
+          set -euo pipefail
+          find theme -name '*.php' -type f -print0 | xargs -0 -r -n 1 php -l
+          if [[ -f theme/theme.json ]]; then python3 -m json.tool theme/theme.json >/dev/null; fi
+          python3 -m unittest discover -s tests -v
+          python3 scripts/package.py theme "$RUNNER_TEMP/checked.tgz" "$GITHUB_SHA"
+  package:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      checksum: ${{ steps.pack.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Package
+        id: pack
+        run: |
+          set -euo pipefail
+          python3 scripts/package.py theme "$RUNNER_TEMP/release.tgz" "$GITHUB_SHA"
+          echo "checksum=$(sha256sum "$RUNNER_TEMP/release.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.EZ_DEPLOY_ROLE }}
+          aws-region: ${{ vars.EZ_DEPLOY_REGION }}
+          role-session-name: ez-package-${{ github.run_id }}
+      - name: Upload private package
+        env:
+          BUCKET: ${{ secrets.EZ_DEPLOY_BUCKET }}
+          CHECKSUM: ${{ steps.pack.outputs.checksum }}
+        run: aws s3 cp --only-show-errors "$RUNNER_TEMP/release.tgz" "s3://$BUCKET/wordpress-theme/$GITHUB_SHA-$CHECKSUM.tgz"
+  deploy:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.EZ_DEPLOY_ROLE }}
+          aws-region: ${{ vars.EZ_DEPLOY_REGION }}
+          role-session-name: ez-release-${{ github.run_id }}
+      - name: Deploy and wait for server result
+        env:
+          NODE: ${{ secrets.EZ_DEPLOY_NODE }}
+          DOC_VERSION: ${{ vars.EZ_DEPLOY_DOCUMENT_VERSION }}
+          CHECKSUM: ${{ needs.package.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          [[ "$NODE" =~ ^mi-[0-9a-f]+$ && "$CHECKSUM" =~ ^[0-9a-f]{64}$ && "$DOC_VERSION" =~ ^[1-9][0-9]*$ ]]
+          id=$(aws ssm send-command --document-name EZDeploy-WordPressTheme --document-version "$DOC_VERSION" --instance-ids "$NODE" --timeout-seconds 60 --parameters "commit=$GITHUB_SHA,checksum=$CHECKSUM" --query Command.CommandId --output text)
+          echo 'Command accepted; the server owns recovery from here.'
+          for _ in {1..120}; do
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$NODE" --plugin-name deploy --query Status --output text 2>/dev/null) || status=Pending
+            case "$status" in
+              Success) echo '**Told you that was EZ!** Server checks passed.' >> "$GITHUB_STEP_SUMMARY"; exit 0;;
+              Pending|InProgress|Delayed) sleep 3;;
+              *) echo '**Wasn’t so EZ as it turns out.** Check the private SSM invocation and the site before retrying.' >> "$GITHUB_STEP_SUMMARY"; exit 1;;
+            esac
+          done
+          echo '**Outcome unknown.** Check SSM and the site before retrying.' >> "$GITHUB_STEP_SUMMARY"
+          exit 1

@@ -1,0 +1,6 @@
+/*
+Theme Name: EZ Deploy Example
+Version: 0.0.1
+Description: Minimal disposable test theme for the EZ Deploy starter. Not a production design.
+*/
+body { font: 18px/1.5 system-ui, sans-serif; margin: 3rem auto; max-width: 48rem; padding-inline: 1rem; }
