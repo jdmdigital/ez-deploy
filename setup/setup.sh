@@ -142,6 +142,7 @@ echo "ok  The deploy command"
 # GitHub signs in with a pass that expires within the hour. AWS checks the repo, the person, the branch and the workflow file.
 [[ $(aws iam list-open-id-connect-providers --query 'OpenIDConnectProviderList[].Arn' --output text) == *token.actions.githubusercontent.com* ]] \
   || aws iam create-open-id-connect-provider --url https://token.actions.githubusercontent.com --client-id-list sts.amazonaws.com >/dev/null
+# The docs describe job_workflow_ref for reusable workflows only, but GitHub sends it for every workflow. Seven repos have deployed with this rule.
 # Repos made after July 15, 2026 have ID numbers in their sign-in name. Older ones don't. Both are listed, and the repo's ID is checked either way.
 put_role "$github" "$(jq -n --arg a "$account" --arg repo "$REPO" --arg rid "$REPO_ID" --arg oid "$OWNER_ID" --arg actor "$ACTOR_ID" '
     ($repo | split("/")) as [$o, $r] | "token.actions.githubusercontent.com" as $g | {Version:"2012-10-17",Statement:[{
