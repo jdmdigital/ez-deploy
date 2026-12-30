@@ -2,7 +2,7 @@
 
 EZ Deploy is intentionally small: one custom WordPress theme, one repository, one Lightsail server, one installation per AWS account. Do not describe other configurations as supported until they have been rehearsed independently.
 
-This checklist is the gate for the first public release, not an installation tutorial. Start with the [README](README.md). Use a disposable site, no real customer data, and a separate or explicitly dedicated AWS account. Never run destructive tests against production.
+This checklist is the gate for calling EZ Deploy production-ready, not an installation tutorial. The v0.1.0 public beta invites testing on disposable sites before these gates are complete. Start with the [README](README.md). Use a disposable site, no real customer data, and a separate or explicitly dedicated AWS account. Never run destructive tests against production.
 
 ## What has been demonstrated
 
@@ -54,9 +54,9 @@ Record the date, operating system, architecture, WordPress and PHP versions, rep
 
 - [ ] Record actual test costs and delete the dedicated test resources when finished (see below).
 - [ ] Review the public repository, git history, workflow logs, docs and sample files for credentials, actual infrastructure identifiers and private data.
-- [ ] Choose a license, verify rights to every included file, add a LICENSE, and provide a private vulnerability-reporting path.
+- [ ] Verify the license and rights to every included file, and provide a private vulnerability-reporting path.
 - [ ] Verify the README from a new reader's perspective; update the tested configuration and limitations based on evidence.
-- [ ] Tag the exact tested commit for the initial release. Only then remove the pre-release warning; keep unsupported environments explicitly labeled.
+- [ ] Tag the exact tested commit for a stable release. Only then remove the pre-release warning; keep unsupported environments explicitly labeled.
 
 ## Teardown of the disposable rehearsal
 

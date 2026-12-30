@@ -1,10 +1,24 @@
 # EZ Deploy
 
+![A luminous green EZ button on a transparent enclosure filled with intricate wiring, vacuum tubes and electrical components.](docs/ez-deploy.jpg)
+
+**Complicated under the hood. One click on the outside.**
+
 Click **Run workflow** to deploy your WordPress theme. If the new version fails its checks, the server attempts to restore and verify the old one.
 
 For one custom theme, in one GitHub repo, on one Amazon Lightsail server. This starter uses one installation per AWS account. It keeps no passwords or keys in GitHub, and GitHub never connects to your server.
 
-> **Not ready for production.** This is a cleaned-up copy of what runs term13.com. The original has been through real deploys and real rollbacks. This copy has only been tested on a practice WordPress site with a pretend AWS. Try it on a server you can throw away. See the [release validation checklist](VALIDATION.md) for what has and hasn't been proven. The Lightsail WordPress/Bitnami image has not yet been validated.
+> **Public beta — v0.1.0. Not ready for production.** This is a cleaned-up copy of what runs term13.com. The original has been through real deploys and real rollbacks. This copy has only been tested on a practice WordPress site with a pretend AWS. Try it on a server you can throw away. See the [release validation checklist](VALIDATION.md) for what has and hasn't been proven. The Lightsail WordPress/Bitnami image has not yet been validated.
+
+## The magic prompt
+
+Have an AI that can help with AWS, GitHub and the command line? Copy and paste this into a fresh conversation. Begin with a disposable site, not the one your business depends on. You don't need to know the jargon; you do need to understand and approve what your AI proposes.
+
+```text
+Act as my pragmatic systems engineer. I want to try EZ Deploy (https://github.com/jdmdigital/ez-deploy) on a disposable WordPress website, starting from scratch. Read the README and VALIDATION.md, and ask me one question at a time. Explain decisions in plain English (as if I were 12 when necessary). Don't assume that more infrastructure is better; use the smallest suitable Lightsail instance and one private GitHub repository for the theme. Verify the current AWS pricing and expected test costs, choose a dedicated test account/region with me, and inventory existing resources before making changes. Do not create billable resources, change permissions, register a server or modify any live site without my explicit approval. Never ask me to paste credentials or registration codes into chat.
+
+Follow the kit's documented setup, beginning with the read-only plan. Verify a successful visible theme update, a repeat deploy, a deliberately broken runtime release and automatic rollback, and real pages/assets from outside the server. Record what worked, what failed, and what we haven't tested. If something fails, investigate and explain it rather than improvising a more complex system or silently weakening security. Keep track of every test resource and its cost. At the end, stop and show me the evidence and exact cleanup plan; we'll approve and perform the teardown together, then verify no test resources remain billable. Start by asking me what I want the test website to do.
+```
 
 ## How it works
 
@@ -89,6 +103,10 @@ Otherwise browsers keep showing visitors the old ones.
 - **A server restored from a snapshot** has to be connected again, or two servers share one identity.
 - **Whoever controls your GitHub account can change your site.** Turn on two-factor authentication, protect `main` and review workflow changes. Partial reruns also check who requested the run; don't let an AI deploy without your approval.
 - **Cost:** about $0.002 per deploy, plus pennies for the bucket. GitHub Actions has a free allowance. Prices are from December 2026.
+
+## License
+
+[MIT](LICENSE) — use it, adapt it, and share it. Provided as-is; the beta limits still apply. EZ Deploy is a project from [Term 13 Labs](https://term13.com/demos/).
 
 ## What's here
 
