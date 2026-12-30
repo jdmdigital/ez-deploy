@@ -4,7 +4,7 @@ Click **Run workflow** to deploy your WordPress theme. If the new version fails 
 
 For one custom theme, in one GitHub repo, on one Amazon Lightsail server. This starter uses one installation per AWS account. It keeps no passwords or keys in GitHub, and GitHub never connects to your server.
 
-> **Not ready for production.** This is a cleaned-up copy of what runs term13.com. The original has been through real deploys and real rollbacks. This copy has only been tested on a practice WordPress site with a pretend AWS. Try it on a server you can throw away.
+> **Not ready for production.** This is a cleaned-up copy of what runs term13.com. The original has been through real deploys and real rollbacks. This copy has only been tested on a practice WordPress site with a pretend AWS. Try it on a server you can throw away. See the [release validation checklist](VALIDATION.md) for what has and hasn't been proven. The Lightsail WordPress/Bitnami image has not yet been validated.
 
 ## How it works
 
@@ -81,7 +81,7 @@ Otherwise browsers keep showing visitors the old ones.
 
 ## Good to know
 
-- **Go back to an older version:** open its run in Actions and choose **Re-run all jobs**. The server keeps the last 10.
+- **Go back to an older version:** if its original run still supports rerunning and you are its original authorized actor, choose **Re-run all jobs**; otherwise revert the change on `main` through a reviewed pull request and start a fresh EZ Deploy run. The server keeps the last 10 releases.
 - **Change a setting, or `server.py`:** run `bash setup.sh` again. AWS keeps its own copy, so changing it in GitHub does nothing.
 - **Page caches and CDNs:** the origin test checks all configured pages and expected theme asset versions in the HTML. It does not prove every linked file loads, or that visitors see the same page. Check from outside the server and clear caches as needed.
 - **The theme becomes read-only.** The editor in WordPress can't change it, and neither can a hacked plugin. A theme that saves files in its own folder won't work.
@@ -100,3 +100,4 @@ Otherwise browsers keep showing visitors the old ones.
 | `setup/convert.sh`, `look.sh` | Used by `setup.sh` during setup |
 | `theme/` | A tiny example. Yours goes here. |
 | `tests/`, `check.yml` | Tests for the kit itself |
+| `VALIDATION.md` | Real AWS rehearsal, negative tests, cleanup and release gates |
