@@ -8,7 +8,7 @@ Click **Run workflow** to deploy your WordPress theme. If the new version fails 
 
 For one custom theme, in one GitHub repo, on one Amazon Lightsail server. This starter uses one installation per AWS account. It keeps no passwords or keys in GitHub, and GitHub never connects to your server.
 
-> **Public beta — v0.1.0. Not ready for production.** This is a cleaned-up copy of what runs term13.com. The original has been through real deploys and real rollbacks. This copy has only been tested on a practice WordPress site with a pretend AWS. Try it on a server you can throw away. See the [release validation checklist](VALIDATION.md) for what has and hasn't been proven. The Lightsail WordPress/Bitnami image has not yet been validated.
+> **Public beta — v0.1.0. Not ready for production.** This is a cleaned-up copy of what runs term13.com. The original has been through real deploys and real rollbacks. This copy has only been tested on a practice WordPress site with a pretend AWS. Before relying on it for a live website, validate deployment and recovery in a separate non-production environment. The [release validation checklist](VALIDATION.md) documents what has and hasn't been proven; it is intended for people testing the starter kit, not as a required teardown procedure for your own website. The Lightsail WordPress/Bitnami image has not yet been validated.
 
 ## The magic prompt
 
