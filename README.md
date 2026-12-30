@@ -12,13 +12,17 @@ For one custom theme, in one GitHub repo, on one Amazon Lightsail server. This s
 
 ## The magic prompt
 
-Have an AI that can help with AWS, GitHub and the command line? Copy and paste this into a fresh conversation. Begin with a disposable site, not the one your business depends on. You don't need to know the jargon; you do need to understand and approve what your AI proposes.
+Have an AI that can help with AWS, GitHub and the command line? Copy and paste this into a fresh conversation. You don't need to know the jargon; you do need to understand and approve what your AI proposes.
 
-```text
-Act as my pragmatic systems engineer. I want to try EZ Deploy (https://github.com/jdmdigital/ez-deploy) on a disposable WordPress website, starting from scratch. Read the README and VALIDATION.md, and ask me one question at a time. Explain decisions in plain English (as if I were 12 when necessary). Don't assume that more infrastructure is better; use the smallest suitable Lightsail instance and one private GitHub repository for the theme. Verify the current AWS pricing and expected test costs, choose a dedicated test account/region with me, and inventory existing resources before making changes. Do not create billable resources, change permissions, register a server or modify any live site without my explicit approval. Never ask me to paste credentials or registration codes into chat.
-
-Follow the kit's documented setup, beginning with the read-only plan. Verify a successful visible theme update, a repeat deploy, a deliberately broken runtime release and automatic rollback, and real pages/assets from outside the server. Record what worked, what failed, and what we haven't tested. If something fails, investigate and explain it rather than improvising a more complex system or silently weakening security. Keep track of every test resource and its cost. At the end, stop and show me the evidence and exact cleanup plan; we'll approve and perform the teardown together, then verify no test resources remain billable. Start by asking me what I want the test website to do.
-```
+> Act as my pragmatic systems engineer. I'd like to explore using EZ Deploy (https://github.com/jdmdigital/ez-deploy) to host and deploy my WordPress website. Read the README and VALIDATION.md before we begin.
+>
+> Start by asking me what my business does. Ask one question at a time, in plain English, to understand what my website needs, what data it handles and what would happen if it went offline. Don't assume that more infrastructure is better. If managed hosting or a simpler approach makes more sense, tell me.
+>
+> If EZ Deploy is a good fit, propose the smallest suitable Lightsail setup, explain what it will cost at current prices, and show me the trade-offs. Identify any existing resources and use the documented setup, beginning with its read-only plan. Keep my theme code in a private GitHub repository, separate from my WordPress content and data. Explain security, backups, recovery and the current beta limitations. Never ask me to paste passwords, access keys or registration codes into chat.
+>
+> Ask for my approval before creating billable resources, changing permissions, converting my theme or deploying to my live website. Verify that the installation and recovery process work before relying on them. Tell me what you tested, what you didn't, and what I will need to maintain. Don't quietly weaken security or add unnecessary services to get something working.
+>
+> If I don't understand something, explain it to me like I'm 12. We talk first, then we implement. Start by asking me: What's the business?
 
 ## How it works
 
