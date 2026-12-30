@@ -8,7 +8,9 @@ This checklist is for maintainers and testers qualifying the EZ Deploy starter k
 
 - The original deployment design is in use on real Term 13 servers.
 - The starter has automated setup/server tests and ShellCheck, and has been exercised on a real practice WordPress installation with simulated AWS.
-- Those results do **not** prove that a fresh copy can be bootstrapped successfully in a real AWS account, or that it works with the Lightsail WordPress/Bitnami image.
+- On December 30, 2026, a fresh Debian 13 x86-64 Lightsail server in a new AWS member account was bootstrapped with conventional WordPress and trusted HTTPS. The real deployment document installed two releases and recovered from a deliberate runtime failure. See the [sanitized rehearsal report](docs/REHEARSAL.md).
+- Both GitHub runs were cancelled before a runner started. The administrator-only CloudShell delivery bypassed GitHub OIDC and workflow orchestration; the actual restricted role, full workflow and live identity denials remain unverified. Independent backup contents were inspected, but a separate restore was not performed. The Bitnami image is still untested.
+- The checklist below is a release gate, not a claim that each step passed on December 30. Consult the report for the observed subset.
 
 ## Rehearsal matrix
 
@@ -16,7 +18,8 @@ Record the date, operating system, architecture, WordPress and PHP versions, rep
 
 | Environment | Required before claiming support |
 | --- | --- |
-| Fresh Debian or Ubuntu x86-64 Lightsail instance, conventional WordPress install on HTTPS, new private GitHub repository | Yes: complete all gates below |
+| Debian 13 x86-64 Lightsail, conventional Apache/PHP-FPM/MariaDB/WordPress, HTTPS | Server-side rehearsal passed; full GitHub delivery and remaining gates required |
+| Ubuntu or other Debian release, conventional WordPress, HTTPS | Rehearse independently before claiming compatibility |
 | Lightsail WordPress/Bitnami blueprint | Separate rehearsal; mark unsupported/untested until it passes |
 | Existing installation/repository, including its OIDC subject format | Verify independently before claiming compatibility |
 
@@ -26,8 +29,8 @@ Record the date, operating system, architecture, WordPress and PHP versions, rep
 
 - [ ] Start from a working disposable WordPress site and an exact copy of its theme. Create the private test repository.
 - [ ] Run the plan in the intended account and region. Compare inventory before and after: no resources or permissions changed.
-- [ ] Follow the README from scratch, register exactly one managed node and verify identity and online status. Re-run setup and ensure it reuses the intended resources.
-- [ ] Confirm all ten permission checks. With real AWS authentication, demonstrate rejection of a wrong repository, wrong branch, unauthorized actor, and rerun by another actor; demonstrate that the deployment role cannot target an unrelated node or arbitrary command document.
+- [ ] Follow the README and first-site guide from scratch, register exactly one managed node, verify signature validation, identity and online status, and verify recovery access before closing setup SSH. Re-run setup and ensure it reuses the intended resources.
+- [ ] Confirm all ten simulated permission checks (three expected allows, seven expected denials) and record the result separately from real authentication. Run a fresh authorized Actions deployment on the intended branch and verify the actual OIDC role. With real AWS authentication, demonstrate rejection of a wrong repository, wrong branch, unauthorized actor, and rerun by another actor; demonstrate that the deployment role cannot target an unrelated node or arbitrary command document.
 - [ ] Confirm the package bucket is private, the GitHub role has no long-lived AWS key, and deployment requires no new inbound SSH/firewall rule.
 - [ ] Confirm snapshots and an independent WordPress database/files backup are available. Restore to a separate test instance, not over the original.
 
@@ -52,7 +55,7 @@ Record the date, operating system, architecture, WordPress and PHP versions, rep
 
 ### 4. Cleanup and publication
 
-- [ ] Record actual test costs and delete the dedicated test resources when finished (see below).
+- [ ] Keep a private resource and cost manifest throughout setup, testing and cleanup. Record actual test costs and delete the dedicated test resources when finished (see below).
 - [ ] Review the public repository, git history, workflow logs, docs and sample files for credentials, actual infrastructure identifiers and private data.
 - [ ] Verify the license and rights to every included file, and provide a private vulnerability-reporting path.
 - [ ] Verify the README from a new reader's perspective; update the tested configuration and limitations based on evidence.
@@ -62,11 +65,11 @@ Record the date, operating system, architecture, WordPress and PHP versions, rep
 
 Before deleting anything, confirm the account, region and exact resource ownership. Do not use this list on a shared or production installation.
 
-1. Stop test deployment workflows and check there is no running SSM command.
-2. Preserve sanitized evidence and take any final backups needed. If keeping the server, restore a working theme layout and verify the site independently before removing EZ Deploy.
-3. Deregister the dedicated managed node and remove its unused registration activation. Delete the dedicated SSM command document and the test deployment/server roles and their policies.
-4. Empty and delete the dedicated deployment package bucket. Leave the GitHub OIDC provider alone if any other project uses it.
-5. Remove the test GitHub secrets and test repository if no longer needed. Delete the disposable Lightsail instance and test-only snapshots, disks, static IPs, DNS/monitoring resources created for the rehearsal as appropriate.
-6. Confirm no test resource remains billable. An account may contain unrelated resources; never delete those to make a bill reach zero.
+1. Reconcile the private manifest against the account, all used regions and GitHub. Confirm cleanup scope and stop test workflow dispatches. Verify every run and SSM command is terminal; cancelling GitHub alone does not necessarily stop a command already dispatched.
+2. Preserve sanitized evidence and take any final backups needed. If keeping the server, restore a working theme layout and verify the site independently before removing EZ Deploy. For a temporary IP certificate, revoke before releasing the address if appropriate; don't expose its private key.
+3. Remove test GitHub Actions secrets. Deregister the dedicated managed node and remove its registration activation, even if already used or expired. Delete only the dedicated custom SSM command document (not an AWS-owned document), and dedicated deployment/server roles and inline policies. Delete the test GitHub OIDC provider only after verifying no other project trusts it. Preserve administrative access until cleanup is verified.
+4. Stop package writes, clear test-only objects, object versions, delete markers and incomplete multipart uploads if present, then delete the dedicated private bucket. Don't rely on the lifecycle period to finish cleanup.
+5. Delete the disposable Lightsail instance (stopping is not deletion), manual/automatic test snapshots, standalone disks, static IPs, DNS/monitoring resources and any separately provisioned services. Check regional default and custom SSH keys; don't rotate shared keys. Remove temporary private CloudShell copies, backups and connection material after preserving the reports. Remove the private test repo only with authorization, and check artifacts, caches and runner charges.
+6. Verify inventory in each used region and global services. Review itemized charges by linked account, region and service once billing data arrives; an empty inventory is not proof of zero historical spend. If a new dedicated member account was created solely for the experiment, close it only with separate approval after cleanup, and follow up on final billing and closure state. Never delete or close unrelated resources or accounts.
 
 No unproven checklist box should be marked as passed. A GIF of a successful deployment is not a substitute for failure and recovery evidence.
