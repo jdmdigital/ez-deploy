@@ -2,7 +2,7 @@
 
 EZ Deploy is intentionally small: one custom WordPress theme, one repository, one Lightsail server, one installation per AWS account. Do not describe other configurations as supported until they have been rehearsed independently.
 
-This checklist is the gate for calling EZ Deploy production-ready, not an installation tutorial. The v0.1.0 public beta invites testing on disposable sites before these gates are complete. Start with the [README](README.md). Use a disposable site, no real customer data, and a separate or explicitly dedicated AWS account. Never run destructive tests against production.
+This checklist is for maintainers and testers qualifying the EZ Deploy starter kit, not the normal installation tutorial. If you are setting up your own website, start with the [README](README.md). The following release rehearsals (including deliberately broken deployments and teardown) are deliberately separate from ordinary website operation. The v0.1.0 public beta is not ready for production. For a release rehearsal, use an isolated test site with no real customer data and a separate or explicitly dedicated AWS account. Never run destructive tests against production.
 
 ## What has been demonstrated
 
