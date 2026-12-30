@@ -19,6 +19,9 @@ command = tuple(sys.argv[1:3])
 if command == ('sts', 'get-caller-identity'):
     print('123456789012')
 elif command == ('ssm', 'describe-instance-information'):
+    if os.environ.get('FAIL_SSM'):
+        print('An error occurred (AccessDeniedException) when calling the DescribeInstanceInformation operation: User: arn:aws:iam::123456789012:role/fake denied by a service control policy: arn:aws:organizations::123456789012:policy/fake', file=sys.stderr)
+        sys.exit(1)
     print(os.environ.get('NODES', ''), end='')
 elif command == ('lightsail', 'get-instances'):
     print('test-site\trunning')
@@ -54,7 +57,7 @@ class SetupPlan(unittest.TestCase):
         aws.chmod(0o755)
         self.calls = self.root / 'calls'
         self.env = {**os.environ, 'PATH': f'{self.root}:{os.environ["PATH"]}', 'CALLS': str(self.calls)}
-        for key in ('NODES', 'FOREIGN_ROLE', 'FAIL_READ'):
+        for key in ('NODES', 'FOREIGN_ROLE', 'FAIL_READ', 'FAIL_SSM'):
             self.env.pop(key, None)
 
     def run_setup(self, *args, account='', node='', answer='no\n'):
@@ -85,6 +88,16 @@ class SetupPlan(unittest.TestCase):
         result = self.run_setup('plan')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('unknown (read failed', result.stdout)
+
+    def test_plan_reports_operation_region_and_exception_without_raw_private_arns(self):
+        self.env['FAIL_SSM'] = '1'
+        result = self.run_setup('plan')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Managed nodes: unknown', result.stdout)
+        self.assertIn('ssm:DescribeInstanceInformation in us-east-1: AccessDeniedException', result.stderr)
+        self.assertIn('organization SCP', result.stderr)
+        self.assertNotIn('arn:aws:iam', result.stderr)
+        self.assertNotIn('arn:aws:organizations', result.stderr)
 
     def test_wrong_account_stops_before_inventory(self):
         result = self.run_setup(account='999999999999')

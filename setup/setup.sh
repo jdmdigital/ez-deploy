@@ -15,7 +15,25 @@ export AWS_REGION AWS_DEFAULT_REGION=$AWS_REGION AWS_PAGER=
 [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $REPO_ID =~ ^[0-9]+$ && $OWNER_ID =~ ^[0-9]+$ && $ACTOR_ID =~ ^[0-9]+$ ]] || stop "Fill in the four GitHub lines in settings.env. The first EZ Deploy run prints them."
 [[ $SITE_HOST =~ ^[A-Za-z0-9.-]+$ ]] || stop "SITE_HOST should look like www.example.com."
 [[ " $PAGES " == *" / "* ]] || stop "PAGES has to include the homepage, which is /."
-account=$(aws sts get-caller-identity --query Account --output text)
+# Never print raw AWS access-denial messages in setup summaries: they can
+# contain principal/resource/policy ARNs. Report the operation and exception.
+read_failure() {
+  local operation=$1 raw=$2 kind='unclassified read failure' hint=''
+  local pattern='\(([A-Za-z0-9_.:-]+)\)[[:space:]]when[[:space:]]calling'
+  if [[ $raw =~ $pattern ]]; then
+    kind=${BASH_REMATCH[1]}
+  elif [[ $raw == *AccessDenied* ]]; then
+    kind=AccessDenied
+  fi
+  if [[ $raw == *"service control policy"* ]]; then
+    hint='; organization SCP may restrict this region or operation'
+  fi
+  printf '    %s in %s: %s%s. Check the intended account, region and permissions.\n' "$operation" "$AWS_REGION" "$kind" "$hint" >&2
+}
+if ! account=$(aws sts get-caller-identity --query Account --output text 2>&1); then
+  read_failure 'sts:GetCallerIdentity' "$account"
+  stop "Couldn't identify the active AWS account."
+fi
 [[ $account =~ ^[0-9]{12}$ ]] || stop "Couldn't identify the active AWS account."
 bucket=ez-deploy-$account-$AWS_REGION document=EZDeploy github=EZDeploy-github server=EZDeploy-server
 github_arn=arn:aws:iam::$account:role/$github
@@ -35,6 +53,7 @@ plan() {
       printf '  %s: not found\n' "$label"
     else
       printf '  %s: unknown (read failed; check account, region and permissions)\n' "$label"
+      read_failure "aws $1 $2" "$result"
       errors=1
     fi
   }
@@ -53,10 +72,11 @@ plan() {
   probe "Server role $server" NoSuchEntity iam get-role --role-name "$server" --query Role.Arn --output text
   probe "SSM document $document" InvalidDocument ssm describe-document --name "$document" --query Document.Name --output text
   probe 'GitHub OIDC provider' '' iam list-open-id-connect-providers --query "OpenIDConnectProviderList[?contains(Arn, 'token.actions.githubusercontent.com')].Arn" --output text
-  if value=$(find_nodes); then
+  if value=$(find_nodes 2>&1); then
     printf '  Managed nodes (ID, name, status): %s\n' "${value:-none registered}"
   else
     echo '  Managed nodes: unknown (read failed)'
+    read_failure 'ssm:DescribeInstanceInformation' "$value"
     errors=1
   fi
   echo
@@ -80,7 +100,10 @@ if [[ ${1:-} == plan ]]; then plan; exit; fi
 
 # Do not choose a server simply because its role name matches. Explicitly pin the
 # registration ID and the activation name, and reject ambiguity (including offline nodes).
-inventory=$(find_nodes)
+if ! inventory=$(find_nodes 2>&1); then
+  read_failure 'ssm:DescribeInstanceInformation' "$inventory"
+  stop 'Managed node inventory failed. No changes made.'
+fi
 node=
 if [[ -n $inventory ]]; then
   [[ $inventory != *$'\n'* ]] || stop "More than one server uses this role. Inspect the plan; no changes made."
@@ -185,11 +208,14 @@ if [[ -z $node ]]; then
   echo
   echo "NEXT: connect the server. In Lightsail, open your server and click Connect using SSH. Paste this whole line there:"
   echo
-  # The space in front keeps the line out of the server's command history. The installer checks Amazon's signature itself, and fails if it's renamed.
-  echo " d=\$(mktemp -d) && curl -fsS https://amazon-ssm-$AWS_REGION.s3.$AWS_REGION.amazonaws.com/latest/debian_amd64/ssm-setup-cli -o \$d/ssm-setup-cli && chmod +x \$d/ssm-setup-cli && sudo \$d/ssm-setup-cli -register -activation-id $id -activation-code $code -region $AWS_REGION; sudo rm -rf \$d"
+  # A leading space only suppresses history when the shell is configured for it.
+  # Keep registration material out of history/logs; verify the installer signatures.
+  # shellcheck source=registration.sh
+  source ./registration.sh
+  print_registration "$AWS_REGION" "$id" "$code"
   echo
-  echo "That line holds a secret that works once, within 24 hours. Don't share it or paste it into a chat."
-  echo "After connecting, run bash setup.sh plan, verify the new managed node, and set MANAGED_NODE before continuing."
+  echo "That line holds a secret that works once, within 24 hours. Don't share it or paste it into a chat. Use a private terminal with history disabled for the registration line."
+  echo "Check signature verification, installer exit status and agent health. Only after the intended node is Online, run bash setup.sh plan and set MANAGED_NODE. Do not register another copy if the result is unclear."
   exit
 fi
 echo "ok  The server is connected: $node"
